@@ -7,7 +7,7 @@ A tool-using agent should not decide on its own that a task is done. This librar
 1. Snapshot the workspace.
 2. Run the step, which returns claims with provenance (for example, the tool call that produced the evidence).
 3. A deterministic verifier checks the workspace. It sees the artifacts, not the builder's reasoning.
-4. Pass: claims are committed. Fail: the workspace is restored and the claims are rejected with the verifier's reason.
+4. Pass: claims are committed. Fail: the workspace is restored and the claims are rejected with the verifier's reason. If the step is interrupted (Ctrl-C, `SystemExit`) the workspace is restored and its claims are rejected before the interruption propagates.
 
 Only committed claims count as done. The ledger is SQLite, so it can be inspected and replayed.
 
@@ -26,6 +26,8 @@ def step(ws: Path):
 result = run_step(ledger, Path("workspace"), step, FileExistsVerifier())
 print(result.committed, result.verdict.reason)
 ```
+
+`FileExistsVerifier` expects each claim's value to be a list of relative path strings. Any other value, including a bare string, fails verification.
 
 ## LangGraph agent with checkpointed ledger steps
 
