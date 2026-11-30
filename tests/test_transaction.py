@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from agent_ledger import (
+    ClaimStatus,
     FileExistsVerifier,
     JsonFieldVerifier,
     Ledger,
@@ -192,6 +193,30 @@ def test_keyboard_interrupt_restores_and_propagates(tmp_path: Path, interruption
     assert (ws / "a.txt").read_text() == "before"
 
 
+@pytest.mark.parametrize("interruption", [KeyboardInterrupt, SystemExit])
+def test_interrupted_verification_rejects_pending_claims(tmp_path: Path, interruption) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    _write(ws, "a.txt", "before")
+    ledger = Ledger()
+
+    class Interrupted:
+        def check(self, workspace, claims):
+            raise interruption
+
+    def step(w: Path):
+        _write(w, "a.txt", "after")
+        return [("files", ["a.txt"], {})]
+
+    with pytest.raises(interruption):
+        run_step(ledger, ws, step, Interrupted())
+
+    assert (ws / "a.txt").read_text() == "before"
+    claim = ledger.get(1)
+    assert claim.status is ClaimStatus.REJECTED
+    assert claim.reason == f"step aborted: {interruption.__name__}"
+
+
 def test_ledger_inside_workspace_is_refused(tmp_path: Path) -> None:
     ws = tmp_path / "ws"
     ws.mkdir()
@@ -228,7 +253,23 @@ def test_finalize_failure_is_atomic_and_restores_workspace(tmp_path):
         run_step(ledger, ws, step, FileExistsVerifier())
     assert (ws / "keep").read_text() == "before"
     assert not ledger.committed()
+    assert {c.status for c in ledger.get_many([1, 2])} == {ClaimStatus.REJECTED}
     ledger.close()
+
+
+@pytest.mark.parametrize("value", ["ab", None, {"ab": 1}, ["a", 1]])
+def test_file_claim_must_be_a_list_of_paths(tmp_path: Path, value) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    _write(ws, "a", "x")
+    _write(ws, "b", "y")
+    ledger = Ledger()
+
+    result = run_step(ledger, ws, lambda w: [("files", value, {})], FileExistsVerifier())
+
+    assert not result.committed
+    assert "must list paths as strings" in result.verdict.reason
+    assert not ledger.committed()
 
 
 def test_workspace_root_replaced_by_symlink_is_rejected(tmp_path: Path) -> None:

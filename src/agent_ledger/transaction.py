@@ -3,8 +3,9 @@
 Flow: snapshot the workspace (symlinks preserved), run the step, record its
 claims as pending, ask a verifier. On pass, claims are committed. On fail, or
 if the step raises, the workspace is restored and claims are rejected. An
-interruption (KeyboardInterrupt, SystemExit) also restores the workspace before
-it propagates. The snapshot is removed only after a successful restore.
+interruption (KeyboardInterrupt, SystemExit) also restores the workspace and
+rejects the step's claims before it propagates, so no claim is left pending.
+The snapshot is removed only after a successful restore.
 """
 
 from __future__ import annotations
@@ -71,8 +72,8 @@ def run_step(
         raise
     restored = False
     committed = False
+    ids: list[int] = []
     try:
-        ids: list[int] = []
         try:
             produced = step(workspace)
             ids = ledger.add_claims(produced)
@@ -101,11 +102,16 @@ def run_step(
         restored = True
         ledger.finalize(ids, ClaimStatus.REJECTED, verdict.reason)
         return StepResult(False, verdict, ids)
-    except BaseException:
+    except BaseException as exc:
         # Interrupted or failed mid-flight: roll back before propagating.
         if not restored:
             _restore(workspace, snapshot)
             restored = True
+        if not committed:
+            try:
+                ledger.finalize(ids, ClaimStatus.REJECTED, f"step aborted: {type(exc).__name__}")
+            except Exception:
+                pass  # the interruption is the error to report; the claims stay pending
         raise
     finally:
         if restored or committed:

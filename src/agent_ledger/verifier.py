@@ -38,10 +38,17 @@ def resolve_inside(workspace: Path, rel: str) -> Path | None:
 
 
 class FileExistsVerifier:
-    """Passes when every relative path listed in the claim's value is a file inside the workspace."""
+    """Passes when every relative path listed in the claim's value is a file inside the workspace.
+
+    Each claim's value must be a list of path strings. Any other value fails verification:
+    a bare string would otherwise be read character by character, so ``"ab"`` would pass
+    whenever files ``a`` and ``b`` exist.
+    """
 
     def check(self, workspace: Path, claims: list[Claim]) -> Verdict:
         for claim in claims:
+            if not isinstance(claim.value, list) or not all(isinstance(rel, str) for rel in claim.value):
+                return Verdict(False, f"claim {claim.key!r} must list paths as strings, got {claim.value!r}")
             for rel in claim.value:
                 target = resolve_inside(workspace, rel)
                 if target is None:
