@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -315,3 +316,32 @@ def test_relative_ledger_path_is_anchored_at_open(tmp_path: Path, monkeypatch) -
             run_step(ledger, ws, lambda w: [], FileExistsVerifier())
     finally:
         ledger.close()
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        (True, 1),
+        (0, False),
+        ([1, 0], [True, False]),
+        ({"ok": 1}, {"ok": True}),
+        ([1, 2], [1, 2, 3]),
+        ("1", 1),
+    ],
+)
+def test_json_field_verifier_does_not_coerce_bools(tmp_path: Path, stored, expected) -> None:
+    _write(tmp_path, "r.json", json.dumps({"k": stored}))
+
+    verdict = JsonFieldVerifier("r.json", "k", expected).check(tmp_path, [])
+
+    assert not verdict.ok
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [(True, True), (1.0, 1), ([False, {"n": 2}], [False, {"n": 2}]), (None, None)],
+)
+def test_json_field_verifier_accepts_equal_json(tmp_path: Path, stored, expected) -> None:
+    _write(tmp_path, "r.json", json.dumps({"k": stored}))
+
+    assert JsonFieldVerifier("r.json", "k", expected).check(tmp_path, []).ok
