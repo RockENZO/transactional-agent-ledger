@@ -58,8 +58,29 @@ class FileExistsVerifier:
         return Verdict(True, "all files exist")
 
 
+def _json_equal(a: object, b: object) -> bool:
+    """Compare decoded JSON values without Python's bool/int coercion.
+
+    ``True == 1`` and ``False == 0`` in Python, also inside lists and dicts, so a plain ``==``
+    would accept ``{"done": true}`` when ``1`` is expected. Booleans only equal booleans here.
+    Numbers still compare by value, so ``1`` equals ``1.0`` as it does in JSON.
+    """
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_json_equal(a[k], b[k]) for k in a)
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+        return len(a) == len(b) and all(_json_equal(x, y) for x, y in zip(a, b))
+    if isinstance(a, (dict, list, tuple)) or isinstance(b, (dict, list, tuple)):
+        return False
+    return a == b
+
+
 class JsonFieldVerifier:
-    """Passes when a JSON file inside the workspace has the expected value at a top-level key."""
+    """Passes when a JSON file inside the workspace has the expected value at a top-level key.
+
+    Booleans and numbers are not interchangeable: ``true`` does not match an expected ``1``.
+    """
 
     def __init__(self, path: str, field: str, expected: object) -> None:
         self.path = path
@@ -78,7 +99,7 @@ class JsonFieldVerifier:
             return Verdict(False, f"invalid JSON in {self.path}: {exc.msg}")
         if not isinstance(data, dict) or self.field not in data:
             return Verdict(False, f"field {self.field!r} not found in {self.path}")
-        if data[self.field] != self.expected:
+        if not _json_equal(data[self.field], self.expected):
             return Verdict(False, f"{self.field!r} is {data[self.field]!r}, expected {self.expected!r}")
         return Verdict(True, f"{self.field!r} matches")
 

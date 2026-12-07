@@ -1,6 +1,10 @@
 import importlib.util
 from pathlib import Path
 
+import pytest
+
+pytest.importorskip("langgraph")
+
 from agent_ledger import FileExistsVerifier, Ledger
 
 _SPEC = importlib.util.spec_from_file_location(
