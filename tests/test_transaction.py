@@ -345,3 +345,38 @@ def test_json_field_verifier_accepts_equal_json(tmp_path: Path, stored, expected
     _write(tmp_path, "r.json", json.dumps({"k": stored}))
 
     assert JsonFieldVerifier("r.json", "k", expected).check(tmp_path, []).ok
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs a non-root POSIX user: root ignores directory permissions",
+)
+def test_rollback_restores_workspace_with_read_only_directory(tmp_path: Path, monkeypatch) -> None:
+    # A read-only directory (an extracted tarball, a Go module cache) must not stop a rollback.
+    # Without forcing, the restore deleted part of the workspace and then raised PermissionError.
+    snaps = tmp_path / "tmp"
+    snaps.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(snaps))
+    ws = tmp_path / "ws"
+    _write(ws, "app.py", "old\n")
+    _write(ws, "vendor/lib.py", "x = 1\n")
+    (ws / "vendor").chmod(0o555)
+    ledger = Ledger()
+
+    def step(w: Path):
+        _write(w, "app.py", "broken\n")
+        return [("files", ["missing.txt"], {})]
+
+    try:
+        result = run_step(ledger, ws, step, FileExistsVerifier())
+
+        assert not result.committed
+        assert (ws / "app.py").read_text() == "old\n"
+        assert (ws / "vendor" / "lib.py").read_text() == "x = 1\n"
+        assert (ws / "vendor").stat().st_mode & 0o777 == 0o555  # the mode is restored too
+        assert ledger.rejected_count() == 1
+        assert list(snaps.iterdir()) == []  # the snapshot is removed, not leaked
+    finally:
+        for d in (ws / "vendor", *snaps.glob("*/ws/vendor")):
+            if d.exists():
+                d.chmod(0o755)
