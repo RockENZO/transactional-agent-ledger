@@ -10,7 +10,10 @@ The snapshot is removed only after a successful restore.
 
 from __future__ import annotations
 
+import os
 import shutil
+import stat
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,11 +33,43 @@ class StepResult:
     claim_ids: list[int]
 
 
+def _force_rmtree(root: Path) -> None:
+    """Remove a directory tree, granting the owner write access to read-only directories in it.
+
+    A plain rmtree stops at the first read-only directory (an extracted tarball, a Go module
+    cache) after it has already deleted part of the tree. Permissions are only changed on
+    directories inside root, which are about to be removed anyway.
+    """
+    top = os.path.abspath(root)
+
+    def retry(func, path, exc):
+        exc = exc[1] if isinstance(exc, tuple) else exc  # onerror passes exc_info
+        if isinstance(exc, FileNotFoundError):
+            return
+        parent = os.path.dirname(path)
+        if not isinstance(exc, PermissionError) or os.path.abspath(path) == top:
+            raise exc
+        os.chmod(parent, stat.S_IMODE(os.lstat(parent).st_mode) | stat.S_IRWXU)
+        if os.path.isdir(path) and not os.path.islink(path):
+            os.chmod(path, stat.S_IMODE(os.lstat(path).st_mode) | stat.S_IRWXU)
+            _rmtree(path)
+        else:
+            func(path)
+
+    def _rmtree(path):
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(path, onexc=retry)
+        else:
+            shutil.rmtree(path, onerror=retry)
+
+    _rmtree(root)
+
+
 def _restore(workspace: Path, snapshot: Path) -> None:
     if workspace.is_symlink() or workspace.is_file():
         workspace.unlink()
     elif workspace.exists():
-        shutil.rmtree(workspace)
+        _force_rmtree(workspace)
     shutil.copytree(snapshot, workspace, symlinks=True)
 
 
@@ -115,4 +150,7 @@ def run_step(
         raise
     finally:
         if restored or committed:
-            shutil.rmtree(snapshot_root, ignore_errors=True)
+            try:
+                _force_rmtree(snapshot_root)
+            except OSError:
+                pass  # a leftover snapshot must not turn a finished step into an error
