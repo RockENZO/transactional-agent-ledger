@@ -60,6 +60,15 @@ pip install -e ".[dev,crewai]"
 PYTHONPATH=src python -m pytest -q tests/test_crewai_agents.py
 ```
 
+## Deep Agents with ledger-guarded file writes
+
+`examples/deepagents_writer.py` builds an agent with `deepagents.create_deep_agent` over a `FilesystemBackend` rooted at the workspace. Each task runs as one `run_step`: the files the agent wrote become claims, and the step commits only if the expected text is on disk. Otherwise the workspace is restored, including any file that existed before. A scripted chat model replaces the LLM, so the run is offline and needs no API key. `tests/test_deepagents_writer.py` covers a committed write and a rolled-back write that restores the old file.
+
+```bash
+pip install -e ".[dev,deepagents]"
+PYTHONPATH=src:. python -m pytest -q tests/test_deepagents_writer.py
+```
+
 ## Gating on a recorded tool trajectory
 
 `CassetteVerifier` passes a step only when its tool-call claims match a recorded cassette, in order, by name and arguments. Use a claim with key `tool_call`, value `{"name", "arguments"}`, and optional provenance `call_id`. The cassette is the JSON list written by `trajectory_replay.save`. It is read when the verifier is created, so keep it outside the workspace. Results are not compared.

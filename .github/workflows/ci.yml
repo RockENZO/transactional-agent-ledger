@@ -22,6 +22,6 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install
-        run: pip install -e ".[dev,langgraph,crewai]"
+        run: pip install -e ".[dev,langgraph,crewai,deepagents]"
       - name: Test
         run: pytest -q
