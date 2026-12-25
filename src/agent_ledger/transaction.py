@@ -5,7 +5,8 @@ claims as pending, ask a verifier. On pass, claims are committed. On fail, or
 if the step raises, the workspace is restored and claims are rejected. An
 interruption (KeyboardInterrupt, SystemExit) also restores the workspace and
 rejects the step's claims before it propagates, so no claim is left pending.
-The snapshot is removed only after a successful restore.
+The snapshot is removed only after a successful restore; if a restore fails, the
+error carries a note saying where the snapshot is.
 """
 
 from __future__ import annotations
@@ -66,11 +67,16 @@ def _force_rmtree(root: Path) -> None:
 
 
 def _restore(workspace: Path, snapshot: Path) -> None:
-    if workspace.is_symlink() or workspace.is_file():
-        workspace.unlink()
-    elif workspace.exists():
-        _force_rmtree(workspace)
-    shutil.copytree(snapshot, workspace, symlinks=True)
+    try:
+        if workspace.is_symlink() or workspace.is_file():
+            workspace.unlink()
+        elif workspace.exists():
+            _force_rmtree(workspace)
+        shutil.copytree(snapshot, workspace, symlinks=True)
+    except BaseException as exc:
+        # The workspace may be partly deleted by now, so the snapshot is the only full copy.
+        exc.add_note(f"workspace not restored; its state before the step is kept in {snapshot}")
+        raise
 
 
 def _check_outside(ledger: Ledger, workspace: Path) -> None:
@@ -92,7 +98,8 @@ def run_step(
     """Run step on workspace; commit only if verifier passes, otherwise roll back.
 
     verify_keys limits which claim keys the verifier receives; None means all
-    claims produced by this step.
+    claims produced by this step. A listed key that the step did not claim fails
+    the step: the verifier would otherwise pass without the evidence it was asked for.
     """
     workspace = workspace.resolve()
     workspace_root = workspace
@@ -119,14 +126,16 @@ def run_step(
                 # The step replaced the workspace root; containment no longer holds.
                 verdict = Verdict(False, "workspace root was replaced")
             else:
-                scoped = [
-                    c for c in ledger.get_many(ids)
-                    if verify_keys is None or c.key in verify_keys
-                ]
-                try:
-                    verdict = verifier.check(workspace, scoped)
-                except Exception as exc:  # a crashing verifier is a failed verification
-                    verdict = Verdict(False, f"verifier error: {exc}")
+                claims = ledger.get_many(ids)
+                unclaimed = sorted(set(verify_keys or ()) - {c.key for c in claims})
+                if unclaimed:
+                    verdict = Verdict(False, f"step made no claim for: {', '.join(unclaimed)}")
+                else:
+                    scoped = [c for c in claims if verify_keys is None or c.key in verify_keys]
+                    try:
+                        verdict = verifier.check(workspace, scoped)
+                    except Exception as exc:  # a crashing verifier is a failed verification
+                        verdict = Verdict(False, f"verifier error: {exc}")
 
         if verdict.ok:
             ledger.finalize(ids, ClaimStatus.COMMITTED, verdict.reason)

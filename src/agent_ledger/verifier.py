@@ -104,8 +104,17 @@ class JsonFieldVerifier:
         return Verdict(True, f"{self.field!r} matches")
 
 
+def _unify_newlines(data: bytes) -> bytes:
+    return data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+
 class ExpectedStateVerifier:
-    """Passes when each path holds the expected text, or is absent when the expected value is None."""
+    """Passes when each path holds exactly the expected text, or is absent when the value is None.
+
+    The text is compared as UTF-8 bytes, so line endings count: a file rewritten with CRLF does
+    not match an expected LF text. Read a file that may use CRLF with ``newline=""`` (or decode
+    its bytes) when pinning it, because ``Path.read_text`` turns CRLF into LF.
+    """
 
     def __init__(self, expected: dict[str, str | None]) -> None:
         self.expected = expected
@@ -123,8 +132,12 @@ class ExpectedStateVerifier:
                 continue
             if not target.is_file():
                 return Verdict(False, f"missing file: {rel}")
-            if target.read_text(encoding="utf-8") != want:
-                return Verdict(False, f"wrong content: {rel}")
+            found = target.read_bytes()
+            expected = want.encode("utf-8")
+            if found != expected:
+                same_text = _unify_newlines(found) == _unify_newlines(expected)
+                detail = " (only the line endings differ)" if same_text else ""
+                return Verdict(False, f"wrong content: {rel}{detail}")
         return Verdict(True, "expected state reached")
 
 
