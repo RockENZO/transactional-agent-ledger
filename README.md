@@ -31,6 +31,10 @@ print(result.committed, result.verdict.reason)
 
 `JsonFieldVerifier(path, field, expected)` passes when a JSON file in the workspace has `expected` at a top-level key. Booleans and numbers are not interchangeable: `true` does not match an expected `1`, also inside lists and objects.
 
+`ExpectedStateVerifier({path: text})` compares files byte for byte, so line endings count. When pinning a file that may use CRLF, take its text from `path.read_bytes().decode("utf-8")`: `read_text()` turns CRLF into LF.
+
+`run_step(..., verify_keys=[...])` hands the verifier only the claims with those keys. If the step made no claim for one of them, it is rolled back.
+
 ## LangGraph agent with checkpointed ledger steps
 
 `examples/langgraph_agent.py` runs each planned action as a `run_step` transaction inside a LangGraph graph. A failed verification rolls the workspace back and the node retries, up to a limit. LangGraph's SQLite checkpointer saves state after each node, so a run stopped midway resumes with the same `thread_id`. No model is called: the plan is a fixed list, so the example runs without an API key.
